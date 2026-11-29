@@ -6,6 +6,7 @@ const taskRepository = require("./taskRepository");
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
 const authRoutes = require("./auth/routes");
+const requireAuth = require("./auth/requireAuth");
 
 const {
   checkSupabaseConnection
@@ -14,6 +15,7 @@ const {
 
 
 app.use(express.json());
+app.use("/tasks", requireAuth);
 app.use("/auth", authRoutes);
 
 function isValidTaskId(id) {
