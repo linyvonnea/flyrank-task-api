@@ -91,4 +91,4 @@ async function classifyMessage(text) {
   throw error;
 }
 
-module.exports = { classifyMessage };
+module.exports = { classifyMessage, PROMPT_VERSION };

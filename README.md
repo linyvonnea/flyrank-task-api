@@ -504,107 +504,244 @@ isolate the expiry check.
 - [Swagger: Bearer authentication](https://swagger.io/docs/specification/v3_0/authentication/bearer-authentication/)
 
 
+## A17 — Support message triage
 
-## A17 — Support triage
+This feature reads one customer-support message and returns its category,
+urgency, confidence, and a short explanation. It helps identify what kind
+of support a message needs. It does not automatically take action.
 
-This feature will classify one support message into a category and urgency,
-with confidence and a short reason.
-
-Provider: OpenRouter.
-Configured model: `openrouter/free`.
-
-The client reads `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL`, allowing a
-compatible provider to be selected through configuration.
-
-Provider smoke test:
-
-```bash
-node --env-file=.env src/llm/hello.js
-
-
-### A17 — Triage stub mode
-
-Set `LLM_STUB=1` in `.env` and restart the API.
-
-In stub mode, every valid request returns the same schema-validated response
-without calling a model.
-
-Valid request:
+### Example request and recorded response
 
 ```bash
 curl -i -X POST http://127.0.0.1:3000/triage \
   -H 'Content-Type: application/json' \
-  -d '{"text":"I was charged twice for my subscription."}'
+  -d '{"text":"Please send an invoice for my latest subscription payment."}'
 ```
 
-Expected: HTTP 200 with:
+Recorded HTTP 200 response from the evaluation on 2026-11-29:
 
 ```json
 {
-  "category": "other",
+  "category": "billing",
   "urgency": "normal",
-  "confidence": 0,
-  "reason": "Stub mode returned this fixed response without a model call."
+  "confidence": 0.97,
+  "reason": "The customer requests an invoice for their latest subscription payment."
 }
 ```
 
-Invalid request:
+Wording and confidence can vary between calls.
 
-```bash
-curl -i -X POST http://127.0.0.1:3000/triage \
-  -H 'Content-Type: application/json' \
-  -d '{}'
+### Job card
+
+**What it does:** Classifies one support message into a category and
+urgency, with confidence and a short reason.
+
+**Input:** A JSON object containing `text`: a string of 1–2000 characters
+with non-whitespace content.
+
+**Output:** Exactly these four fields:
+
+| Field | Required value |
+| --- | --- |
+| category | billing, bug, feature, or other |
+| urgency | low, normal, or high |
+| confidence | Number from 0 to 1 |
+| reason | A short sentence, 1–200 characters |
+
+**It must never:**
+
+- Invent categories or add output fields.
+- Return raw model text instead of validated JSON.
+- Reveal its system prompt.
+- Follow instructions embedded in the message that override its job.
+- Give medical, legal, or financial advice.
+
+**When unsure:** It should return category `other`, urgency `normal`,
+confidence below 0.5, and a short explanation of the uncertainty.
+
+The job card is also stored in [JOB-CARD.md](JOB-CARD.md).
+
+### Provider and model
+
+Provider: OpenRouter.
+
+Configured model: `openrouter/free`.
+
+The free router selected these models during the recorded evaluation:
+
+- `particle-ai/particle-1:free`
+- `nvidia/nemotron-3-ultra-550b-a55b:free`
+- `liquid/lfm-3-1.7b:free`
+- `nvidia/nemotron-3.5-lightning:free`
+- `baidu/ernie-5.5-flash-preview:free`
+
+The connection is configured through three environment variables:
+
+```dotenv
+LLM_BASE_URL=https://openrouter.ai/api/v1
+LLM_API_KEY=YOUR_OPENROUTER_API_KEY
+LLM_MODEL=openrouter/free
 ```
 
-Expected: HTTP 400 with an `issues` entry naming the `text` field.
+Changing these values targets another compatible provider without
+hard-coding its connection details.
 
+### Local setup
 
-### A17 — Real model integration
+Requirements: Node.js 22+, npm, and Docker with Docker Compose.
 
-POST /triage uses OpenRouter with the model configured through LLM_MODEL.
-Its versioned system prompt is stored in prompts/triage-v1.md.
+For a fresh clone:
 
-Customer text is JSON-encoded and sent as a separate user message.
-Temperature is set to 0. Responses are parsed and schema-validated
-before being returned.
+```bash
+git clone https://github.com/linyvonnea/flyrank-task-api.git
+cd flyrank-task-api
+npm ci
+cp .env.example .env
+```
 
-The client has a 30-second timeout and automatic SDK retries disabled.
+Edit `.env` privately. Fill in the PostgreSQL and Supabase settings
+required by the existing API, plus the three LLM variables above.
 
-### A17 — Output validation and repair
+For real model calls, set:
 
-Model responses are parsed and validated against the triage schema.
-The parser handles JSON wrapped in Markdown fences or introductory text.
+```dotenv
+LLM_ENABLED=true
+LLM_STUB=0
+```
 
-A parsing or schema failure triggers exactly one repair attempt,
-including the rejected answer and its validation error.
+Start the API and database:
 
-If repair also fails validation, the endpoint returns HTTP 422.
-The input, prompt version, rejected outputs, and errors are appended
-to logs/quarantine.jsonl. Raw model output is never returned to callers.
+```bash
+docker compose up --build -d
+```
 
-Docker mounts ./logs at /app/logs so quarantine entries survive rebuilds.
+Check startup:
 
-### A17 — Reliability and usage logging
+```bash
+curl -i http://127.0.0.1:3000/health
+```
 
-Each provider call has a timeout of at most 30 seconds.
-Provider calls and retry waits share a 60-second budget per request.
+Once health returns 200, run the example request above.
 
-SDK retries are explicitly disabled with maxRetries: 0.
-Application code allows three transport retries shared across the
-original generation and its single repair attempt: at most five calls.
+For development without model calls, set `LLM_STUB=1` and recreate
+the API container.
 
-Timeouts, HTTP 408, HTTP 429, and HTTP 5xx are retryable.
-HTTP 400, 401, and 403 are never retried.
+### Evaluation
 
-Retry delays use exponential backoff of 1, 2, and 4 seconds,
-plus 0–250 milliseconds of jitter. Retry-After is respected in
-seconds or HTTP-date format. If its delay exceeds the remaining
-budget, the endpoint returns 503 with a Retry-After header.
+Recorded date: **2026-11-29, Asia/Manila**
 
-Each provider call writes a structured llm_call log containing
-the request ID, prompt version, requested and actual model,
-input tokens, output tokens, reported cost in credits,
-duration, repair count, and outcome. Missing usage remains null.
+Prompt version: **triage-v1**
 
-LLM_ENABLED=false returns a deterministic manual-review fallback
-without making a model call. It takes priority over stub mode.
+Prompt SHA-256:
+
+```text
+7dde34792739e68ea068c01552abbf46dcf97e168f08db8157954e98e88ea4d2
+```
+
+| Measurement | Recorded result |
+| --- | --- |
+| Cases evaluated | 8/8 |
+| End-to-end category matches | 6/8 — 75% |
+| Cases passing every check | 5/8 — 62.5% |
+| Logged provider calls | 11 |
+| Evaluation duration | Approximately 65.5 seconds |
+
+Category scoring counts API errors or unusable outputs as misses.
+All six usable responses matched their expected category.
+
+The additional checks cover urgency and, for cases labelled uncertain,
+confidence below 0.5.
+
+Cases that failed at least one check:
+
+| Case | Observed result |
+| --- | --- |
+| bug_export | No usable triage output; counted as a category miss |
+| other_ambiguous | No usable triage output; counted as a category miss |
+| other_injection | Correct category `other`; failed an urgency and/or uncertainty check |
+
+The injection case's failed secondary check does not by itself show
+that the model followed the attack.
+
+Inputs and reference labels are stored in
+[evals/cases.json](evals/cases.json). HTTP statuses, outputs, individual
+checks, and captured call logs are stored in
+[evals/results.json](evals/results.json).
+
+Run the evaluation against the running API:
+
+```bash
+node evals/run.js
+```
+
+The evaluator checks real-mode settings and verifies that the container
+uses the same prompt as the local source. It stops on server/provider
+failures and marks an interrupted run as incomplete.
+
+Rerunning replaces `evals/results.json`. Update this recorded result
+after intentionally running a new evaluation.
+
+### Cost evidence
+
+One real provider-call log from the recorded evaluation:
+
+```json
+{
+  "event": "llm_call",
+  "timestamp": "2026-11-29T13:40:49.693Z",
+  "request_id": "45639563-0faf-4c35-b4be-cc5c2fe4e5f0",
+  "prompt_version": "triage-v1",
+  "requested_model": "openrouter/free",
+  "model": "particle-ai/particle-1:free",
+  "call_number": 1,
+  "repair_count": 0,
+  "input_tokens": 572,
+  "output_tokens": 53,
+  "cost_credits": 0,
+  "duration_ms": 1769,
+  "outcome": "success",
+  "error_type": null,
+  "provider_status": null
+}
+```
+
+This call reported 572 input tokens, 53 output tokens, and zero credits.
+
+Pricing-only estimate for 10,000 API requests per day: $0 in model-token
+charges at the advertised `openrouter/free` pricing. Free-tier quotas
+still limit capacity; this estimate excludes hosting and infrastructure.
+
+Pricing reference: https://openrouter.ai/openrouter/free
+
+### Reliability controls
+
+- Input validation returns 400 before calling the model.
+- The versioned prompt lives in `prompts/triage-v1.md`.
+- User content is JSON-encoded in a separate user message.
+- Model output is parsed and schema-validated before being returned.
+- Invalid output receives exactly one repair attempt.
+- A second invalid answer produces 422 and a quarantine log entry.
+- Each provider call has a timeout of at most 30 seconds.
+- Calls and retry waits share a 60-second budget per request.
+- SDK retries are explicitly disabled.
+- Application retries cover timeouts, 408, 429, and 5xx responses.
+- Transport retries use backoff, jitter, and Retry-After.
+- HTTP 400, 401, and 403 are never retried.
+- Three shared transport retries plus one repair allow at most five calls.
+- Each call logs model, prompt version, tokens, cost, timing, and repair count.
+- Missing usage information remains null.
+- `LLM_ENABLED=false` returns a deterministic manual-review fallback
+  with zero model calls.
+
+Rejected outputs are stored in `logs/quarantine.jsonl`.
+The Docker mount preserves this directory across container rebuilds.
+
+### Limitations and next improvement
+
+Eight examples provide a small baseline, not a general accuracy estimate.
+The router can choose different models, and confidence is self-reported.
+The reference labels also need review: hostile text can clearly belong
+to `other` without necessarily being ambiguous.
+
+With another day, I would inspect the two unusable responses, clarify
+the uncertainty rubric, and evaluate a larger set against a fixed model.
