@@ -5,13 +5,16 @@ const taskRepository = require("./taskRepository");
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
+const authRoutes = require("./auth/routes");
 
 const {
   checkSupabaseConnection
 } = require("./auth/supabaseClient");
 
 
+
 app.use(express.json());
+app.use("/auth", authRoutes);
 
 function isValidTaskId(id) {
   return Number.isInteger(id) && id > 0 && id <= 2147483647;
