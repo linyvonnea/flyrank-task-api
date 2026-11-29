@@ -583,3 +583,28 @@ The input, prompt version, rejected outputs, and errors are appended
 to logs/quarantine.jsonl. Raw model output is never returned to callers.
 
 Docker mounts ./logs at /app/logs so quarantine entries survive rebuilds.
+
+### A17 — Reliability and usage logging
+
+Each provider call has a timeout of at most 30 seconds.
+Provider calls and retry waits share a 60-second budget per request.
+
+SDK retries are explicitly disabled with maxRetries: 0.
+Application code allows three transport retries shared across the
+original generation and its single repair attempt: at most five calls.
+
+Timeouts, HTTP 408, HTTP 429, and HTTP 5xx are retryable.
+HTTP 400, 401, and 403 are never retried.
+
+Retry delays use exponential backoff of 1, 2, and 4 seconds,
+plus 0–250 milliseconds of jitter. Retry-After is respected in
+seconds or HTTP-date format. If its delay exceeds the remaining
+budget, the endpoint returns 503 with a Retry-After header.
+
+Each provider call writes a structured llm_call log containing
+the request ID, prompt version, requested and actual model,
+input tokens, output tokens, reported cost in credits,
+duration, repair count, and outcome. Missing usage remains null.
+
+LLM_ENABLED=false returns a deterministic manual-review fallback
+without making a model call. It takes priority over stub mode.

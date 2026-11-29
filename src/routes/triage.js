@@ -20,22 +20,29 @@ router.post("/", async (req, res) => {
     });
   }
 
-  if (process.env.LLM_STUB === "1") {
+  const disabled =
+    process.env.LLM_ENABLED?.trim().toLowerCase() === "false";
+
+  const stub = process.env.LLM_STUB === "1";
+
+  if (disabled || stub) {
     const output = TriageOutputSchema.safeParse({
       category: "other",
       urgency: "normal",
       confidence: 0,
-      reason: "Stub mode returned this fixed response without a model call.",
+      reason: disabled
+        ? "AI triage is disabled; manual review is required."
+        : "Stub mode returned this fixed response without a model call.",
     });
 
     if (!output.success) {
       return res.status(500).json({
-        error: "The configured stub failed output validation.",
+        error: "The fallback failed output validation.",
       });
     }
 
     console.log(JSON.stringify({
-      event: "triage_stub",
+      event: disabled ? "triage_disabled" : "triage_stub",
       model_calls: 0,
     }));
 
@@ -57,9 +64,13 @@ router.post("/", async (req, res) => {
       return res.status(422).json({ error: error.message });
     }
 
-    if (error.name === "APIConnectionTimeoutError") {
+    if (
+      error.name === "APIConnectionTimeoutError" ||
+      error.status === 408 ||
+      error.status === 504
+    ) {
       return res.status(504).json({
-        error: "The model did not respond within 30 seconds.",
+        error: "The model request timed out.",
       });
     }
 
@@ -68,6 +79,28 @@ router.post("/", async (req, res) => {
       error.code === "QUARANTINE_WRITE_FAILED"
     ) {
       return res.status(500).json({ error: error.message });
+    }
+
+    if (error.code === "LLM_RETRY_LATER") {
+      res.set("Retry-After", String(error.retryAfterSeconds));
+      return res.status(503).json({ error: error.message });
+    }
+
+    if (error.status === 401 || error.status === 403) {
+      return res.status(502).json({
+        error: "The model provider rejected API access. Check the API key and permissions.",
+        provider_status: error.status,
+      });
+    }
+
+    if (error.status === 429 || error.status === 503) {
+      const retryAfter = error.headers?.get?.("retry-after");
+      if (retryAfter) res.set("Retry-After", retryAfter);
+
+      return res.status(503).json({
+        error: "The model provider is busy or rate-limited. Try again later.",
+        provider_status: error.status,
+      });
     }
 
     return res.status(502).json({
