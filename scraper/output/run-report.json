@@ -1,0 +1,26 @@
+{
+  "started_at": "2026-11-29T10:17:32.373Z",
+  "network_requests": 1,
+  "pages_fetched": 0,
+  "cache_hits": 63,
+  "retries": 0,
+  "catalogue_pages": 3,
+  "discovered": 60,
+  "unique_urls": 60,
+  "detail_pages": 60,
+  "valid_records": 60,
+  "invalid_records": 0,
+  "failed_pages": 1,
+  "failures": [
+    {
+      "url": "https://books.toscrape.com/catalogue/__flyrank_a9_missing_book__/index.html",
+      "stage": "detail",
+      "status": 404,
+      "error": "HTTP 404 for https://books.toscrape.com/catalogue/__flyrank_a9_missing_book__/index.html"
+    }
+  ],
+  "fatal_error": null,
+  "finished_at": "2026-11-29T10:17:33.838Z",
+  "duration_ms": 1465,
+  "status": "completed_with_errors"
+}
