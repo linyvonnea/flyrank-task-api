@@ -520,3 +520,40 @@ Provider smoke test:
 
 ```bash
 node --env-file=.env src/llm/hello.js
+
+
+### A17 — Triage stub mode
+
+Set `LLM_STUB=1` in `.env` and restart the API.
+
+In stub mode, every valid request returns the same schema-validated response
+without calling a model.
+
+Valid request:
+
+```bash
+curl -i -X POST http://127.0.0.1:3000/triage \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"I was charged twice for my subscription."}'
+```
+
+Expected: HTTP 200 with:
+
+```json
+{
+  "category": "other",
+  "urgency": "normal",
+  "confidence": 0,
+  "reason": "Stub mode returned this fixed response without a model call."
+}
+```
+
+Invalid request:
+
+```bash
+curl -i -X POST http://127.0.0.1:3000/triage \
+  -H 'Content-Type: application/json' \
+  -d '{}'
+```
+
+Expected: HTTP 400 with an `issues` entry naming the `text` field.

@@ -2,6 +2,8 @@ const express = require("express");
 const swaggerUi = require("swagger-ui-express");
 const swaggerDocument = require("./openapi.json");
 const taskRepository = require("./taskRepository");
+const triageRoutes = require("./src/routes/triage");
+
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -30,6 +32,10 @@ app.get("/protected/profile", requireAuth, (req, res) => {
 app.use(express.json());
 app.use("/tasks", requireAuth);
 app.use("/auth", authRoutes);
+app.use("/auth", authRoutes);
+app.use("/triage", triageRoutes);
+
+
 
 function isValidTaskId(id) {
   return Number.isInteger(id) && id > 0 && id <= 2147483647;
