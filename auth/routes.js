@@ -1,5 +1,6 @@
 const express = require("express");
 const { createSupabaseClient } = require("./supabaseClient");
+const requireAuth = require("./requireAuth");
 
 const router = express.Router();
 
@@ -100,5 +101,28 @@ router.post("/login", async (req, res) => {
     return res.status(500).json({ error: "Login failed unexpectedly." });
   }
 });
+
+
+router.post("/logout", requireAuth, async (req, res) => {
+  try {
+    const supabase = createSupabaseClient();
+
+    const { error } = await supabase.auth.admin.signOut(
+      req.accessToken,
+      "local"
+    );
+
+    if (error) {
+      return sendAuthError(res, error, 401);
+    }
+
+    return res.status(204).end();
+  } catch {
+    return res.status(500).json({
+      error: "Logout failed unexpectedly.",
+    });
+  }
+});
+
 
 module.exports = router;

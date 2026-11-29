@@ -39,6 +39,7 @@ async function requireAuth(req, res, next) {
     }
 
     req.user = data.user;
+    req.accessToken = token;
     return next();
   } catch {
     return res.status(500).json({
