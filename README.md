@@ -557,3 +557,15 @@ curl -i -X POST http://127.0.0.1:3000/triage \
 ```
 
 Expected: HTTP 400 with an `issues` entry naming the `text` field.
+
+
+### A17 — Real model integration
+
+POST /triage uses OpenRouter with the model configured through LLM_MODEL.
+Its versioned system prompt is stored in prompts/triage-v1.md.
+
+Customer text is JSON-encoded and sent as a separate user message.
+Temperature is set to 0. Responses are parsed and schema-validated
+before being returned.
+
+The client has a 30-second timeout and automatic SDK retries disabled.
