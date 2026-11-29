@@ -4,7 +4,12 @@ const swaggerDocument = require("./openapi.json");
 const taskRepository = require("./taskRepository");
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT || 3000);
+
+const {
+  checkSupabaseConnection
+} = require("./auth/supabaseClient");
+
 
 app.use(express.json());
 
@@ -157,18 +162,19 @@ app.use((error, req, res, next) => {
     error: "Internal server error"
   });
 });
-
 async function startServer() {
   try {
     await taskRepository.initializeDatabase();
-
     console.log("PostgreSQL connected; tasks table ready");
+
+    await checkSupabaseConnection();
+    console.log("Supabase Auth is reachable");
 
     app.listen(PORT, "0.0.0.0", () => {
       console.log(`Server running on http://localhost:${PORT}`);
     });
   } catch (error) {
-    console.error("Database startup failed:", error.message);
+    console.error("Startup failed:", error.message);
     process.exit(1);
   }
 }
