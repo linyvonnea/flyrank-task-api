@@ -1,6 +1,7 @@
 const { readFile, mkdir, writeFile } = require("node:fs/promises");
 const path = require("node:path");
 const cheerio = require("cheerio");
+const { createHash } = require("node:crypto");
 const { setTimeout: delay } = require("node:timers/promises");
 
 const START_URL = "https://books.toscrape.com/catalogue/page-1.html";
@@ -27,11 +28,26 @@ function absoluteUrl(href, baseUrl) {
 
 async function getPage(pageUrl, cacheName) {
   const cacheFile = path.join(CACHE_DIR, cacheName);
+  const metadataFile = `${cacheFile}.meta.json`;
 
   try {
     const html = await readFile(cacheFile);
+    let fetchedAt = null;
+
+    try {
+      const metadata = JSON.parse(await readFile(metadataFile, "utf8"));
+
+      if (metadata.url !== pageUrl) {
+        throw new Error(`Cache URL mismatch for ${cacheName}`);
+      }
+
+      fetchedAt = metadata.fetched_at;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+
     console.log(`CACHE HIT bytes=${html.length} file=${cacheName}`);
-    return html;
+    return { html, fetched_at: fetchedAt };
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
@@ -51,14 +67,64 @@ async function getPage(pageUrl, cacheName) {
   }
 
   const html = Buffer.from(await response.arrayBuffer());
+  const fetchedAt = new Date().toISOString();
+
   await mkdir(CACHE_DIR, { recursive: true });
+
+  await writeFile(
+    metadataFile,
+    JSON.stringify({ url: pageUrl, fetched_at: fetchedAt }, null, 2)
+  );
+
   await writeFile(cacheFile, html);
 
   console.log(
     `FETCH status=${response.status} bytes=${html.length} file=${cacheName}`
   );
 
-  return html;
+  return { html, fetched_at: fetchedAt };
+}
+
+function extractRawBook(html, bookLink, fetchedAt) {
+  const $ = cheerio.loadBuffer(html);
+  const product = $("article.product_page").first();
+
+  if (product.length === 0) {
+    throw new Error(`Product area missing on ${bookLink.product_url}`);
+  }
+
+  if (!fetchedAt) {
+    throw new Error(`Original fetch timestamp missing for ${bookLink.product_url}`);
+  }
+
+  const main = product.find(".product_main").first();
+
+  const ratingClasses = main.find("p.star-rating").attr("class") || "";
+  const ratingText = ratingClasses
+    .split(/\s+/)
+    .find((value) => ["One", "Two", "Three", "Four", "Five"].includes(value));
+
+  const description = product
+    .find("#product_description")
+    .next("p")
+    .text()
+    .trim();
+
+  return {
+    title: main.find("h1").first().text().trim(),
+    product_url: bookLink.product_url,
+    price_text: main.find("p.price_color").first().text().trim(),
+    availability_text: main
+      .find("p.availability")
+      .first()
+      .text()
+      .replace(/\s+/g, " ")
+      .trim(),
+    rating_text: ratingText || null,
+    description: description || null,
+    source_page: bookLink.source_page,
+    fetched_at: fetchedAt,
+  };
 }
 
 async function main() {
@@ -75,7 +141,7 @@ async function main() {
     }
     visitedPages.add(pageUrl);
 
-    const html = await getPage(pageUrl, `catalogue-page-${pageNumber}.html`);
+    const { html } = await getPage(pageUrl, `catalogue-page-${pageNumber}.html`);
     const $ = cheerio.loadBuffer(html);
     const links = $("article.product_pod h3 a");
 
@@ -117,7 +183,22 @@ async function main() {
     throw new Error(`Expected 60 unique book URLs; found ${bookLinks.length}`);
   }
 
-  console.log("First book:", bookLinks[0]);
+  const rawBooks = [];
+
+    for (const bookLink of bookLinks) {
+    const urlHash = createHash("sha256")
+        .update(bookLink.product_url)
+        .digest("hex");
+
+    const page = await getPage(bookLink.product_url, `book-${urlHash}.html`);
+
+    rawBooks.push(
+        extractRawBook(page.html, bookLink, page.fetched_at)
+    );
+    }
+
+    console.log(JSON.stringify(rawBooks[0], null, 2));
+    console.log(`detail_pages=${rawBooks.length}`);
 }
 
 main().catch((error) => {
