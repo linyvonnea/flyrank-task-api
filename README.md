@@ -569,3 +569,17 @@ Temperature is set to 0. Responses are parsed and schema-validated
 before being returned.
 
 The client has a 30-second timeout and automatic SDK retries disabled.
+
+### A17 — Output validation and repair
+
+Model responses are parsed and validated against the triage schema.
+The parser handles JSON wrapped in Markdown fences or introductory text.
+
+A parsing or schema failure triggers exactly one repair attempt,
+including the rejected answer and its validation error.
+
+If repair also fails validation, the endpoint returns HTTP 422.
+The input, prompt version, rejected outputs, and errors are appended
+to logs/quarantine.jsonl. Raw model output is never returned to callers.
+
+Docker mounts ./logs at /app/logs so quarantine entries survive rebuilds.

@@ -63,7 +63,10 @@ router.post("/", async (req, res) => {
       });
     }
 
-    if (error.code === "LLM_NOT_CONFIGURED") {
+    if (
+      error.code === "LLM_NOT_CONFIGURED" ||
+      error.code === "QUARANTINE_WRITE_FAILED"
+    ) {
       return res.status(500).json({ error: error.message });
     }
 
