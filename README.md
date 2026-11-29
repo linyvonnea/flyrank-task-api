@@ -503,3 +503,20 @@ isolate the expiry check.
 - [Supabase: signing out and token expiry](https://supabase.com/docs/guides/auth/signout)
 - [Swagger: Bearer authentication](https://swagger.io/docs/specification/v3_0/authentication/bearer-authentication/)
 
+
+
+## A17 — Support triage
+
+This feature will classify one support message into a category and urgency,
+with confidence and a short reason.
+
+Provider: OpenRouter.
+Configured model: `openrouter/free`.
+
+The client reads `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL`, allowing a
+compatible provider to be selected through configuration.
+
+Provider smoke test:
+
+```bash
+node --env-file=.env src/llm/hello.js
