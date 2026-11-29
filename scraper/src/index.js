@@ -2,6 +2,7 @@ const { readFile, mkdir, writeFile } = require("node:fs/promises");
 const path = require("node:path");
 const cheerio = require("cheerio");
 const { createHash } = require("node:crypto");
+const { prepareBooks } = require("./records");
 const { setTimeout: delay } = require("node:timers/promises");
 
 const START_URL = "https://books.toscrape.com/catalogue/page-1.html";
@@ -12,6 +13,8 @@ const TIMEOUT_MS = 10_000;
 const REQUEST_DELAY_MS = 500;
 const MAX_CATALOGUE_PAGES = 3;
 const CACHE_DIR = path.resolve(__dirname, "../cache");
+const OUTPUT_DIR = path.resolve(__dirname, "../output");
+
 
 let hasMadeRequest = false;
 
@@ -197,8 +200,23 @@ async function main() {
     );
     }
 
-    console.log(JSON.stringify(rawBooks[0], null, 2));
+    const { books, errors } = prepareBooks(rawBooks);
+
+    await mkdir(OUTPUT_DIR, { recursive: true });
+
+    await writeFile(
+    path.join(OUTPUT_DIR, "books.json"),
+    JSON.stringify(books, null, 2) + "\n"
+    );
+
+    await writeFile(
+    path.join(OUTPUT_DIR, "errors.json"),
+    JSON.stringify(errors, null, 2) + "\n"
+    );
+
     console.log(`detail_pages=${rawBooks.length}`);
+    console.log(`valid_records=${books.length} invalid_records=${errors.length}`);
+    console.log("Saved output/books.json and output/errors.json");
 }
 
 main().catch((error) => {
