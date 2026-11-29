@@ -11,7 +11,20 @@ const requireAuth = require("./auth/requireAuth");
 const {
   checkSupabaseConnection
 } = require("./auth/supabaseClient");
+app.get("/public/info", (req, res) => {
+  return res.status(200).json({
+    message: "This endpoint is public. No login required.",
+  });
+});
 
+app.get("/protected/profile", requireAuth, (req, res) => {
+  return res.status(200).json({
+    user: {
+      id: req.user.id,
+      email: req.user.email,
+    },
+  });
+});
 
 
 app.use(express.json());
@@ -167,6 +180,8 @@ app.use((error, req, res, next) => {
     error: "Internal server error"
   });
 });
+
+
 async function startServer() {
   try {
     await taskRepository.initializeDatabase();
