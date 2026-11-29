@@ -293,3 +293,213 @@ SELECT * FROM tasks ORDER BY id;
 | Dockerfile | API image |
 | compose.yaml | API, database, networking, and volume |
 | .env.example | Configuration template |
+
+
+
+
+## A4 — Authentication with Supabase
+
+This stage adds email/password authentication to the Task API. Express receives
+signup and login requests, Supabase Auth manages the accounts and sessions, and
+reusable middleware verifies access tokens before protected route handlers run.
+
+### Authentication endpoints
+
+| Method | Path | Access | Successful response |
+| --- | --- | --- | --- |
+| POST | `/auth/signup` | Public | `201` with a message and user details |
+| POST | `/auth/login` | Public | `200` with access/refresh tokens and user details |
+| POST | `/auth/logout` | Bearer access token | `204`, no response body |
+| GET | `/public/info` | Public | `200` with a public message |
+| GET | `/protected/profile` | Bearer access token | `200` with the verified user's ID and email |
+
+The existing `/` and `/health` routes remain public. All methods under `/tasks`
+and `/tasks/:id` require a valid access token.
+
+### Configuration and startup
+
+Follow the existing database and Docker setup instructions in this README.
+Add the Supabase settings to your local `.env`, using the variable names in
+`.env.example`:
+
+```dotenv
+SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
+SUPABASE_KEY=YOUR_SUPABASE_PUBLISHABLE_OR_ANON_KEY
+```
+
+The examples above are placeholders. The Supabase key identifies the project;
+the access token returned by login identifies the signed-in user.
+
+Start the API and PostgreSQL:
+
+```bash
+docker compose up --build
+```
+
+Wait for the API's listening message, and leave this terminal running.
+Use another terminal for the requests below.
+
+- API base URL: http://localhost:3000
+- Swagger UI: http://localhost:3000/docs
+
+If the Supabase project requires email confirmation, confirm the account's email
+before attempting to log in.
+
+### Request flow
+
+1. Sign up with an email address you own and a new test password.
+2. Confirm the email if required by the Supabase project.
+3. Log in with the same email and password.
+4. Send the returned `access_token` in the `Authorization` header.
+5. The middleware verifies the token with `supabase.auth.getUser(token)`.
+6. On success, the middleware attaches the verified user and token to the request
+   and calls `next()` so the route handler can run.
+7. Log out using the same session's access token, then clear saved tokens on the client.
+
+### curl walkthrough
+
+Replace `YOUR_EMAIL` and `YOUR_TEST_PASSWORD` before running these requests.
+For an existing confirmed test account, start with login.
+
+Sign up:
+
+```bash
+curl -i -X POST http://127.0.0.1:3000/auth/signup \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"YOUR_EMAIL","password":"YOUR_TEST_PASSWORD"}'
+```
+
+Expected success: `201 Created`.
+
+Log in:
+
+```bash
+curl -i -X POST http://127.0.0.1:3000/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"YOUR_EMAIL","password":"YOUR_TEST_PASSWORD"}'
+```
+
+Expected success: `200 OK`. Copy only the `access_token` value into a shell
+variable in the same terminal:
+
+```bash
+TASK_API_TOKEN='PASTE_YOUR_ACCESS_TOKEN_HERE'
+```
+
+Request the protected profile:
+
+```bash
+curl -i http://127.0.0.1:3000/protected/profile \
+  -H "Authorization: Bearer $TASK_API_TOKEN"
+```
+
+Expected success: `200 OK` with a `user` object containing `id` and `email`.
+
+Request the protected task list:
+
+```bash
+curl -i http://127.0.0.1:3000/tasks \
+  -H "Authorization: Bearer $TASK_API_TOKEN"
+```
+
+Expected success: `200 OK` with the task array.
+
+Log out:
+
+```bash
+curl -i -X POST http://127.0.0.1:3000/auth/logout \
+  -H "Authorization: Bearer $TASK_API_TOKEN"
+```
+
+Expected success: `204 No Content`, with an empty response body.
+After success, clear the saved terminal value:
+
+```bash
+unset TASK_API_TOKEN
+```
+
+### Swagger walkthrough
+
+1. Open http://localhost:3000/docs.
+2. Execute `GET /public/info`; expect `200`.
+3. Execute `GET /protected/profile` before authorizing; expect `401`.
+4. Execute `POST /auth/login` with the existing test account; expect `200`.
+5. Copy the returned `access_token`.
+6. Click **Authorize**, paste only the token value (without quotes or the
+   `Bearer` prefix), click **Authorize**, and close the dialog.
+7. Execute `GET /protected/profile` and `GET /tasks`; expect `200`.
+8. Execute `POST /auth/logout`; expect `204`.
+9. Use **Authorize → Logout** to clear Swagger UI's saved authorization.
+
+The OpenAPI `bearerAuth` scheme describes how Swagger sends the header.
+The Express `requireAuth` middleware performs the authentication check.
+Swagger UI does not automatically save tokens returned by the login operation.
+
+### Verification cases
+
+These are expected results to check against actual requests.
+
+| Request or condition | Expected result |
+| --- | --- |
+| `GET /health`, no token | `200` |
+| `GET /public/info`, no token | `200` |
+| Signup/login with missing email or password | `400` |
+| Login with incorrect credentials | `401` |
+| Protected route with no Authorization header | `401` |
+| Protected route with a malformed Authorization header | `401` |
+| Protected route with a fake or tampered access token | `401` |
+| Protected route with a genuinely expired Supabase access token | `401` |
+| Protected profile or task list with a valid access token | `200` |
+| Task creation without a token, even with a valid task body | `401`, task not created |
+| Logout with a valid access token | `204`, no response body |
+
+To check a tampered token, obtain a valid token and set `TASK_API_TOKEN` first,
+then run:
+
+```bash
+curl -i http://127.0.0.1:3000/protected/profile \
+  -H "Authorization: Bearer ${TASK_API_TOKEN}tampered"
+```
+
+Appending text changes the JWT signature. Expect `401`.
+
+To check expiry, retain a real Supabase-issued access token from a fresh login,
+keep that session active until the token expires, then send the token to the
+same protected endpoint. Use the login response's
+`expires_in` as a guide; the token's `exp` claim records its actual expiry.
+A forged token with an edited expiry also changes the signature and does not
+isolate the expiry check.
+
+### Session behavior and scope
+
+- Logout uses `supabase.auth.admin.signOut(accessToken, "local")` to sign out the
+  session associated with the supplied token.
+- Supabase revokes that session's refresh tokens. An already issued access JWT
+  may remain valid until its expiry, so clients also clear their saved tokens.
+- Authenticated users currently share the existing task list. Per-user task
+  ownership and role-based permissions are outside this implementation.
+- Missing, malformed, invalid, or expired Bearer tokens receive `401` JSON errors.
+  Authentication rate limits receive `429`; authentication service failures
+  receive `502`; unexpected middleware errors receive `500`.
+
+### Files added or updated for authentication
+
+- `auth/supabaseClient.js`: client factory and startup connection check.
+- `auth/routes.js`: signup, login, and protected logout routes.
+- `auth/requireAuth.js`: Bearer token verification and request user context.
+- `app.js`: auth router mounting, task protection, public info, and profile.
+- `openapi.json`: endpoint schemas, Bearer authentication, and error responses.
+- `.env.example`: placeholder configuration for local setup.
+- `compose.yaml`: environment configuration for the containerized API.
+
+### Swagger screenshot
+
+![Swagger authentication endpoints and a successful protected profile request](docs/a4-swagger.png)
+
+### References
+
+- [Supabase: getUser](https://supabase.com/docs/reference/javascript/auth-getuser)
+- [Supabase: server-side signOut](https://supabase.com/docs/reference/javascript/auth-admin-signout)
+- [Supabase: signing out and token expiry](https://supabase.com/docs/guides/auth/signout)
+- [Swagger: Bearer authentication](https://swagger.io/docs/specification/v3_0/authentication/bearer-authentication/)
+
